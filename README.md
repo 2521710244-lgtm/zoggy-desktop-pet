@@ -1,8 +1,33 @@
 # 这狗桌宠（ZOGGY）
 
+一款在 Windows 桌面上陪伴你的非商业桌宠。它会回应鼠标互动，也能陪你专注、提醒喝水休息和管理待办。
+
+**[⬇ 下载最新版 Windows 桌宠](https://github.com/2521710244-lgtm/zoggy-desktop-pet/releases/latest/download/ZhegouDesktopPet.exe)** · [发布记录](https://github.com/2521710244-lgtm/zoggy-desktop-pet/releases)
+
 **角色版权：©️这狗ZOGGY**。原作者为 JiAH（小酒），感谢作者允许本陪伴型桌宠项目使用「这狗」形象。[官方角色介绍及作品链接](https://www.sina.cn/news/detail/5078587936604316.html)
 
 **代码许可为 [MIT License](LICENSE)**。MIT 仅覆盖本项目原创程序代码及相关技术文档，不授予「这狗」的角色形象、名称、商标、表情包、衍生动画素材或其他 IP 权利。
+
+## 桌宠互动演示
+
+![实际桌宠互动效果：待机、鼠标靠近、送花、点击反馈、走动、睡觉和专注](interaction-preview.gif)
+
+待机时搓搓手、摇尾巴；鼠标靠近会打招呼，频繁靠近会送花。点击触发表情，闲置后会睡觉，专注时播放工作动画。
+
+## 功能一览
+
+![实际运行界面：桌面信息、右键菜单、喝水提醒、专注计时和待办事项](feature-preview.png)
+
+| 功能 | 操作 |
+| --- | --- |
+| 鼠标互动 | 左键点击、拖动、靠近桌宠 |
+| 桌面信息 | 右键控制时间、天气、CPU 和内存显示 |
+| 喝水、久坐提醒 | 右键打开提醒设置，自定义时间、间隔和稍后提醒 |
+| 待办事项 | 创建一次性或重复提醒，也可标记完成 |
+| 专注模式 | 自定义专注时长，计时结束后提醒休息 |
+| 退出桌宠 | 右键选择退出桌宠 |
+
+以上截图和动图由本桌宠运行界面制作，使用演示设置与数据，版权 ©️这狗ZOGGY，仅用于本非商业桌宠项目的功能展示；不得将其中的 IP 形象单独导出或用于其他用途。
 
 ## 授权约定
 
@@ -17,7 +42,7 @@
 
 **[直接下载 Windows 桌宠（EXE）](https://github.com/2521710244-lgtm/zoggy-desktop-pet/releases/latest/download/ZhegouDesktopPet.exe)** · [查看最新版本及更新说明](https://github.com/2521710244-lgtm/zoggy-desktop-pet/releases/latest)
 
-下载后在 64 位 Windows 10/11 中双击运行即可，无须安装 Python。
+下载后在 64 位 Windows 10/11 中双击运行即可，无须安装 Python。EXE 已内置桌宠运行所需的角色动画，不需要额外下载图片或素材。
 
 ### 从源码运行
 
