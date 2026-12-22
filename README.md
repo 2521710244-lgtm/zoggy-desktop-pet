@@ -11,11 +11,17 @@
 - 保留 IP 的核心形象特征，进行动画和抠图处理时遵守作者要求。如作者提出形象调整意见，配合修改。
 - 项目主页和 README 的显著位置保留作品链接与版权标注。
 
-本仓库公开 Python 源码和构建脚本。通用代码可按 MIT 许可使用；带有「这狗」形象的陪伴型桌宠项目必须遵守上述角色授权约定。原始表情、动画帧及包含角色素材的 EXE 保存在本地的 Git 忽略目录。包含角色素材的完整桌宠安装包或 EXE 将在明确作者同意的 GitHub Releases 分发方式后免费发布。
+本仓库公开 Python 源码和构建脚本。通用代码可按 MIT 许可使用；带有「这狗」形象的陪伴型桌宠项目必须遵守上述角色授权约定。原始表情、动画帧及包含角色素材的 EXE 保存在本地的 Git 忽略目录。完整桌宠 EXE 通过 GitHub Releases 免费分发，供用户在本陪伴型桌宠项目的非商业授权范围内使用。
 
-## V0.1 运行
+## 下载与运行
 
-适用于 Windows 10/11，建议使用 Python 3.13。
+**[直接下载 Windows 桌宠（EXE）](https://github.com/2521710244-lgtm/zoggy-desktop-pet/releases/latest/download/ZhegouDesktopPet.exe)** · [查看最新版本及更新说明](https://github.com/2521710244-lgtm/zoggy-desktop-pet/releases/latest)
+
+下载后在 64 位 Windows 10/11 中双击运行即可，无须安装 Python。
+
+### 从源码运行
+
+源码开发建议使用 Python 3.13。
 
 本地已有动画素材的用户可以双击打包成品 `dist/ZhegouDesktopPet.exe`，或在项目根目录（即包含 `main.py` 的目录）安装依赖并运行 Python 版本。
 
