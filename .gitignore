@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+.venv/
+settings.ini
+build/
+dist/
+assets/candidates/
+assets/local/
+
+# Local artwork, exported binaries, and machine-specific data
+*.exe
+*.pkg
+*.ini
+.env
+.env.*
