@@ -182,12 +182,15 @@ class InfoPanel(QWidget):
         self.source.setVisible(self.enabled["weather"])
         has_work_status = bool(self.work_status.text())
         self.work_status.setVisible(has_work_status)
-        if any(self.enabled[key] for key in ("time", "cpu", "memory")):
+        if (self.pet.isVisible() and not self.pet.mini_active
+                and any(self.enabled[key] for key in ("time", "cpu", "memory"))):
             if not self.info_timer.isActive():
+                self.refresh_info()
                 self.info_timer.start()
         else:
             self.info_timer.stop()
-        self.setVisible(self.pet.isVisible() and (any(self.enabled.values()) or has_work_status))
+        self.setVisible(self.pet.isVisible() and not self.pet.mini_active
+                        and (any(self.enabled.values()) or has_work_status))
         self.update_position()
 
     def set_work_status(self, text):

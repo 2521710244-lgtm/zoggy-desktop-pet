@@ -192,6 +192,7 @@ class ReminderManager(QObject):
             or self.editing
             or self.pet.menu_open
             or self.pet.press_position is not None
+            or self.pet.drag_motion.active
             or self.pet.state in ("happy", "moving")
             or not self.pet.isVisible()
         ):

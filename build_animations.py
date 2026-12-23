@@ -51,6 +51,8 @@ def cutout(code, mode="main"):
                 continue
             if mode == "sleep" and cy > 100:
                 continue
+            if mode == "mini" and cy > 200:
+                continue
             keep |= components == index
 
     # 捧花图的浅色脸部容易被误认为渐变背景，保护内部原始像素。
@@ -241,6 +243,45 @@ def build():
         ])
         frames.append(render(frame, pos))
     save_clip("sleep", frames, [125] * 16, manifest, ["I04"])
+
+    # 将四颗爱心独立成图层，平移而不是拉伸，保留原有心形。
+    mini = cutout("D01", "mini")
+    pos = placement(mini)
+    heart_boxes = [(8, 10, 54, 48), (63, 21, 103, 57),
+                   (104, 47, 142, 77), (4, 59, 35, 86)]
+    hearts = [mini.crop(box) for box in heart_boxes]
+    body = mini.copy()
+    for box in heart_boxes:
+        body.paste((0, 0, 0, 0), box)
+    frames = []
+    for i in range(12):
+        angle = 2 * math.pi * i / 12
+        phase = math.sin(angle)
+        frame = warp(body, [
+            (200, 145, 60, 36, 0, 1.5 * phase),
+            (280, 103, 31, 31, 2 * phase, 10 * phase),
+        ])
+        for j, (box, heart) in enumerate(zip(heart_boxes, hearts)):
+            amplitude = 5 if j == 3 else 9
+            dy = round(amplitude * math.sin(angle + j * 0.6))
+            frame.alpha_composite(heart, (box[0], box[1] + dy))
+        frames.append(render(frame, pos).crop((0, 95, FRAME_SIZE, FRAME_SIZE)))
+    save_clip("mini", frames, [150] * 12, manifest, ["D01"])
+
+    # 被拖拽时使用 E03 的举手姿态，保留星星和原图上半身。
+    dragging = cutout("E03", "all")
+    pos = placement(dragging)
+    frames = []
+    for i in range(12):
+        phase = math.sin(2 * math.pi * i / 12)
+        frame = warp(dragging, [
+            (72, 211, 28, 30, 2 * phase, -5 * phase),
+            (235, 213, 28, 32, -2 * phase, 5 * phase),
+            (41, 43, 22, 29, 0, 3 * phase),
+            (75, 70, 17, 18, 0, -2 * phase),
+        ])
+        frames.append(render(frame, pos))
+    save_clip("dragging", frames, [100] * 12, manifest, ["E03"])
 
     for name, code in (("working_first", "F01"), ("working_second", "F02")):
         base = cutout(code, "work")

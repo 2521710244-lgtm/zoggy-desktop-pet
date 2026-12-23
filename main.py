@@ -6,17 +6,23 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEasingCurve, QPoint, Qt, QTimer
-from PySide6.QtGui import QCursor
-from PySide6.QtWidgets import QApplication, QLabel, QMenu, QWidget
+from PySide6.QtCore import QEasingCurve, QPoint, QSize, Qt, QTimer
+from PySide6.QtGui import QActionGroup, QCursor, QIcon
+from PySide6.QtWidgets import QApplication, QInputDialog, QLabel, QMenu, QSystemTrayIcon, QWidget
 
+from drag_motion import DragMotion
 from info_panel import InfoPanel
 from reminders import ReminderManager
 from sprite_animation import SpritePlayer
 from work_mode import WorkMode
+from window_mode import foreground_mode
 
 ASSET_DIR = Path(__file__).resolve().parent / "assets" / "local" / "zhegou"
 PET_SIZE = 160
+MIN_PET_SIZE = 80
+MAX_PET_SIZE = 320
+MINI_MAX_WIDTH = 108
+MINI_MODES = {"auto": "自动切换", "on": "始终迷你", "off": "关闭迷你"}
 SLEEP_AFTER_SECONDS = 60
 WANDER_DELAY = (8, 15)
 WANDER_RADIUS = 50
@@ -62,6 +68,7 @@ class DesktopPet(QWidget):
 
         self.label = QLabel(self)
         self.label.setGeometry(self.rect())
+        self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
 
         self.state = None
@@ -69,6 +76,8 @@ class DesktopPet(QWidget):
         self.player.progressed.connect(self.update_movement)
         self.player.finished.connect(self.play_idle)
         self.move_easing = QEasingCurve(QEasingCurve.Type.InOutSine)
+        self.drag_motion = DragMotion(self)
+        self.drag_motion.finished.connect(self.finish_drag)
 
         self.behavior_timer = QTimer(self)
         self.behavior_timer.setInterval(100)
@@ -84,24 +93,192 @@ class DesktopPet(QWidget):
         self.drag_offset = QPoint()
         self.is_dragging = False
         self.work = None
+        self.normal_size = PET_SIZE
+        self.mini_active = False
+        self.mini_mode = "auto"
+        self.last_foreground_mode = "normal"
+        self.auto_hidden = False
+        self.reveal_override = False
+        self.normal_position = None
+        self.mini_position = None
 
-        self.place_on_desktop()
         self.play_idle()
         self.info_panel = InfoPanel(self)
         self.info_panel.update_weather()
         self.reminders = ReminderManager(self, self.info_panel.settings, system_idle_seconds)
         self.work = WorkMode(self, self.info_panel.settings)
         self.work.check()
+        self.restore_appearance()
+        self.position_save_timer = QTimer(self)
+        self.position_save_timer.setSingleShot(True)
+        self.position_save_timer.setInterval(600)
+        self.position_save_timer.timeout.connect(self.save_appearance)
+        self.display_timer = QTimer(self)
+        self.display_timer.setInterval(500)
+        self.display_timer.timeout.connect(self.check_display_mode)
+        self.display_timer.start()
+        self.setup_tray()
+        self.refresh_mini_mode()
         self.behavior_timer.start()
 
-    def place_on_desktop(self):
-        # availableGeometry 会排除 Windows 任务栏占用的空间。
-        area = QApplication.primaryScreen().availableGeometry()
-        margin = 24
-        self.move(
-            area.right() - self.width() - margin + 1,
-            area.bottom() - self.height() - margin + 1,
+    def screen_for_position(self, position, size):
+        """选择目标中心所在屏幕；拔掉屏幕时回到最近的可用屏幕。"""
+        center = position + QPoint(size.width() // 2, size.height() // 2)
+        screen = QApplication.screenAt(center)
+        if screen is not None:
+            return screen
+        return min(QApplication.screens(),
+                   key=lambda item: (item.availableGeometry().center() - center).manhattanLength())
+
+    def clamp_position(self, position, size):
+        area = self.screen_for_position(position, size).availableGeometry()
+        return QPoint(
+            max(area.left(), min(position.x(), area.right() - size.width() + 1)),
+            max(area.top(), min(position.y(), area.bottom() - size.height() + 1)),
         )
+
+    def default_position(self, size):
+        area = QApplication.primaryScreen().availableGeometry()
+        return self.clamp_position(
+            QPoint(area.right() - size.width() - 23, area.bottom() - size.height() - 23), size
+        )
+
+    def display_size(self):
+        if self.mini_active:
+            width = min(MINI_MAX_WIDTH, max(44, round(self.normal_size * 0.65)))
+            return QSize(width, round(width * 225 / 320))
+        return QSize(self.normal_size, self.normal_size)
+
+    def resize_pet(self):
+        size = self.display_size()
+        self.setFixedSize(size)
+        self.label.setGeometry(self.rect())
+        self.player.set_size(size.width(), size.height())
+        self.info_panel.update_position()
+        self.reminders.update_position()
+
+    def restore_appearance(self):
+        settings = self.info_panel.settings
+        size = settings.value("appearance/size", PET_SIZE, type=int)
+        self.normal_size = max(MIN_PET_SIZE, min(MAX_PET_SIZE, size))
+        mode = settings.value("appearance/mini_mode", "auto", type=str)
+        self.mini_mode = mode if mode in MINI_MODES else "auto"
+        normal_size = QSize(self.normal_size, self.normal_size)
+        saved_position = settings.value("appearance/normal_position")
+        self.normal_position = (
+            self.clamp_position(saved_position, normal_size)
+            if isinstance(saved_position, QPoint) else self.default_position(normal_size)
+        )
+        saved_mini = settings.value("appearance/mini_position")
+        if isinstance(saved_mini, QPoint):
+            self.mini_position = saved_mini
+        self.resize_pet()
+        self.move(self.normal_position)
+
+    def save_appearance(self):
+        settings = self.info_panel.settings
+        settings.setValue("appearance/size", self.normal_size)
+        settings.setValue("appearance/mini_mode", self.mini_mode)
+        if self.normal_position is not None:
+            settings.setValue("appearance/normal_position", self.normal_position)
+        if self.mini_position is not None:
+            settings.setValue("appearance/mini_position", self.mini_position)
+        settings.sync()
+
+    def choose_size(self):
+        size, accepted = QInputDialog.getInt(
+            self, "桌宠大小", "普通模式大小（像素）",
+            self.normal_size, MIN_PET_SIZE, MAX_PET_SIZE, 10
+        )
+        if accepted:
+            self.set_pet_size(size)
+
+    def set_pet_size(self, size):
+        self.normal_size = max(MIN_PET_SIZE, min(MAX_PET_SIZE, size))
+        self.resize_pet()
+        position = self.clamp_position(self.pos(), self.size())
+        self.move(position)
+        if self.mini_active:
+            self.mini_position = position
+        else:
+            self.normal_position = position
+        self.save_appearance()
+
+    def add_appearance_actions(self, menu):
+        appearance = QMenu("桌宠外观", menu)
+        menu.addMenu(appearance)
+        appearance.addAction(f"调整大小…（{self.normal_size} px）", self.choose_size)
+        mini_menu = QMenu("迷你模式", appearance)
+        appearance.addMenu(mini_menu)
+        group = QActionGroup(mini_menu)
+        group.setExclusive(True)
+        for mode, name in MINI_MODES.items():
+            action = mini_menu.addAction(name)
+            action.setCheckable(True)
+            action.setChecked(mode == self.mini_mode)
+            group.addAction(action)
+            action.triggered.connect(lambda checked, value=mode: self.set_mini_mode(value))
+
+    def set_mini_mode(self, mode):
+        self.mini_mode = mode
+        self.reveal_override = False
+        self.refresh_mini_mode()
+        self.save_appearance()
+
+    def check_display_mode(self):
+        if (self.menu_open or self.press_position is not None or self.drag_motion.active
+                or (not self.isVisible() and not self.auto_hidden)):
+            return
+        self.refresh_mini_mode()
+
+    def refresh_mini_mode(self):
+        mode = foreground_mode()
+        if mode is not None and mode != self.last_foreground_mode:
+            self.last_foreground_mode = mode
+            self.reveal_override = False
+        automatic = self.mini_mode == "auto"
+        fullscreen = self.last_foreground_mode == "fullscreen"
+        if automatic and fullscreen and self.tray is not None and not self.reveal_override:
+            if self.isVisible():
+                self.hide_pet(automatic=True)
+            return
+        active = self.mini_mode == "on" or (
+            automatic and self.last_foreground_mode == "video"
+        )
+        self.set_mini_active(active)
+        if self.auto_hidden:
+            self.show_pet(automatic=True)
+
+    def set_mini_active(self, active):
+        if self.mini_active == active:
+            return
+        if active:
+            self.normal_position = self.pos()
+            normal_size = QSize(self.normal_size, self.normal_size)
+            screen = self.screen_for_position(self.normal_position, normal_size)
+            area = screen.availableGeometry()
+            self.mini_active = True
+            self.resize_pet()
+            # 默认贴近原来所在屏幕的左/右下角。若用户拖动过迷你宠物，恢复其位置。
+            position = self.mini_position
+            if position is None or not area.contains(position):
+                left_side = self.normal_position.x() + self.normal_size // 2 < area.center().x()
+                x = area.left() + 12 if left_side else area.right() - self.width() - 11
+                position = QPoint(x, area.bottom() - self.height() - 11)
+            self.mini_position = self.clamp_position(position, self.size())
+            self.move(self.mini_position)
+        else:
+            position = self.normal_position
+            self.mini_active = False
+            self.resize_pet()
+            self.normal_position = self.clamp_position(position, self.size())
+            self.move(self.normal_position)
+        self.cursor_near = self.cursor_is_near(QCursor.pos())
+        self.approach_times.clear()
+        self.play_idle()
+        self.info_panel.update_visibility()
+        self.reminders.update_position()
+        self.save_appearance()
 
     def update_movement(self, fraction):
         if self.state == "moving":
@@ -110,9 +287,11 @@ class DesktopPet(QWidget):
             self.move(self.wander_start + distance * progress)
 
     def set_state(self, state):
+        if self.mini_active:
+            state = "mini"
         previous = self.state
         self.state = state
-        clip = "idle" if state == "dragging" else state
+        clip = state
         looping = state not in TIMED_STATES or state == self.active_reminder_state()
         if (previous != state or not looping or self.player.looping != looping
                 or not self.player.timer.isActive()):
@@ -141,7 +320,10 @@ class DesktopPet(QWidget):
 
     def refresh_work_state(self):
         if (
-            self.press_position is not None
+            self.mini_active
+            or self.drag_motion.active
+            or not self.isVisible()
+            or self.press_position is not None
             or self.menu_open
             or self.reminders.active is not None
             or self.state in ("happy", "approach", "flowers", "dragging")
@@ -209,10 +391,11 @@ class DesktopPet(QWidget):
         self.cursor_near = near
 
         # 手动交互优先，拖拽和菜单打开期间暂停自主行为。
-        if self.press_position is not None or self.menu_open or self.reminders.active is not None:
+        if (self.press_position is not None or self.menu_open or self.reminders.active is not None
+                or self.drag_motion.active or not self.isVisible()):
             return
 
-        if self.state == "happy":
+        if self.mini_active or self.state == "happy":
             return
 
         self.refresh_work_state()
@@ -245,11 +428,15 @@ class DesktopPet(QWidget):
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             self.last_local_activity = time.monotonic()
+            if self.drag_motion.active:
+                self.drag_motion.cancel()
+                self.play_idle()
             if self.state in ("moving", "sleep"):
                 self.play_idle()
             self.press_position = event.globalPosition().toPoint()
             self.drag_offset = self.press_position - self.pos()
             self.is_dragging = False
+            self.drag_motion.begin(self.press_position)
             event.accept()
 
     def mouseMoveEvent(self, event):
@@ -262,7 +449,7 @@ class DesktopPet(QWidget):
             if not self.is_dragging:
                 self.set_state("dragging")
             self.is_dragging = True
-            self.move(position - self.drag_offset)
+            self.drag_motion.track(position, position - self.drag_offset)
         event.accept()
 
     def mouseReleaseEvent(self, event):
@@ -270,33 +457,116 @@ class DesktopPet(QWidget):
             return
         if self.press_position is not None:
             self.last_local_activity = time.monotonic()
-            if self.is_dragging:
-                self.play_idle()
+            dragging = self.is_dragging
+            self.press_position = None
+            self.is_dragging = False
+            if dragging:
+                self.drag_motion.release()
             else:
+                self.drag_motion.cancel()
                 self.play_happy()
+        event.accept()
+
+    def finish_drag(self):
+        self.save_appearance()
+        self.play_idle()
+        self.check_display_mode()
+
+    def setup_tray(self):
+        self.tray = None
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        icon = QIcon(self.player.source_clips["idle"][0][0])
+        self.tray = QSystemTrayIcon(icon, self)
+        self.tray.setToolTip("这狗桌宠 · 点击显示或隐藏")
+        self.tray_menu = QMenu(self)
+        self.tray_toggle_action = self.tray_menu.addAction("隐藏桌宠", self.toggle_hidden)
+        self.tray_menu.addSeparator()
+        self.tray_menu.addAction("退出桌宠", self.close)
+        self.tray.setContextMenu(self.tray_menu)
+        self.tray.activated.connect(self.tray_activated)
+        self.tray.show()
+
+    def tray_activated(self, reason):
+        if reason == QSystemTrayIcon.ActivationReason.Trigger:
+            self.toggle_hidden()
+
+    def toggle_hidden(self):
+        if self.isVisible():
+            self.hide_pet()
+        else:
+            self.show_pet()
+
+    def hide_pet(self, automatic=False):
+        if not self.isVisible():
+            return
+        self.auto_hidden = automatic
+        self.drag_motion.cancel()
         self.press_position = None
         self.is_dragging = False
-        event.accept()
+        self.move(self.clamp_position(self.pos(), self.size()))
+        self.save_appearance()
+        self.position_save_timer.stop()
+        self.behavior_timer.stop()
+        if not automatic:
+            self.display_timer.stop()
+        # 暂时隐藏提醒，保留原到期时间，恢复显示时重新检查。
+        self.reminders.close_popup(restore=False)
+        self.play_idle()
+        self.player.stop()
+        self.hide()
+
+    def show_pet(self, automatic=False):
+        if self.isVisible():
+            return
+        self.auto_hidden = False
+        if not automatic:
+            current_mode = foreground_mode()
+            if current_mode is not None:
+                self.last_foreground_mode = current_mode
+            self.reveal_override = self.last_foreground_mode == "fullscreen"
+        self.refresh_mini_mode()
+        self.show()
+        self.play_idle()
+        self.cursor_near = self.cursor_is_near(QCursor.pos())
+        self.last_local_activity = time.monotonic()
+        self.behavior_timer.start()
+        self.display_timer.start()
+        self.reminders.check()
 
     def contextMenuEvent(self, event):
         self.menu_open = True
+        if self.drag_motion.active:
+            self.drag_motion.cancel()
+            self.play_idle()
         if self.state == "moving":
             self.play_idle()
         menu = QMenu(self)
+        self.add_appearance_actions(menu)
         self.info_panel.add_menu_actions(menu)
         menu.addSeparator()
         self.reminders.add_menu_actions(menu)
         menu.addSeparator()
         self.work.add_menu_actions(menu)
         menu.addSeparator()
+        if self.tray is not None:
+            menu.addAction("隐藏桌宠", self.hide_pet)
         menu.addAction("退出桌宠", self.close)
         menu.exec(event.globalPos())
         self.menu_open = False
         if self.isVisible():
             self.refresh_work_state()
+            self.check_display_mode()
 
     def moveEvent(self, event):
         super().moveEvent(event)
+        if hasattr(self, "position_save_timer"):
+            if self.mini_active:
+                self.mini_position = self.pos()
+            else:
+                self.normal_position = self.pos()
+            # 拖拽或逐帧移动时合并频繁写入，停稳再保存。
+            self.position_save_timer.start()
         if hasattr(self, "info_panel"):
             self.info_panel.update_position()
         if hasattr(self, "reminders"):
@@ -304,16 +574,31 @@ class DesktopPet(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
+        if getattr(self, "tray", None) is not None:
+            self.tray_toggle_action.setText("隐藏桌宠")
         if hasattr(self, "info_panel"):
             self.info_panel.update_visibility()
 
     def hideEvent(self, event):
         super().hideEvent(event)
+        if getattr(self, "tray", None) is not None:
+            self.tray_toggle_action.setText("显示桌宠")
         if hasattr(self, "info_panel"):
+            self.info_panel.info_timer.stop()
             self.info_panel.hide()
 
     def closeEvent(self, event):
         self.behavior_timer.stop()
+        self.display_timer.stop()
+        self.position_save_timer.stop()
+        self.drag_motion.cancel()
+        if self.tray is not None:
+            self.tray.hide()
+        if self.mini_active:
+            self.mini_position = self.pos()
+        else:
+            self.normal_position = self.pos()
+        self.save_appearance()
         self.player.stop()
         self.work.shutdown()
         self.reminders.shutdown()
@@ -324,6 +609,7 @@ class DesktopPet(QWidget):
 
 def main():
     app = QApplication(sys.argv)
+    app.setQuitOnLastWindowClosed(False)
     pet = DesktopPet()
     pet.show()
     return app.exec()
