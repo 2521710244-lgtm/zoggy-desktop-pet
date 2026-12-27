@@ -5,7 +5,7 @@ from itertools import accumulate
 import json
 import time
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QPainter, QPixmap, QRegion, QTransform
 
 
@@ -21,18 +21,8 @@ class SpritePlayer(QObject):
         self.size = None
         self.pose = (0.0, 1.0, 1.0)
         self.anchor = (0, 0)
-        manifest = json.loads((asset_dir / "animations.json").read_text(encoding="utf-8"))
-        for name, clip in manifest.items():
-            frames = []
-            for filename in clip["frames"]:
-                frame = QPixmap(str(asset_dir / filename))
-                if frame.isNull():
-                    raise RuntimeError(f"无法读取动画帧：{filename}")
-                frames.append(frame)
-            ends = list(accumulate(clip["durations_ms"]))
-            if len(frames) != len(ends) or not ends or ends[-1] <= 0:
-                raise RuntimeError(f"动画时长配置无效：{name}")
-            self.source_clips[name] = (frames, ends)
+        self.pivot_enabled = False
+        self.source_clips = self.load_clips(asset_dir)
 
         self.current_clip = None
         self.current_frame = -1
@@ -42,6 +32,40 @@ class SpritePlayer(QObject):
         self.timer.setInterval(16)
         self.timer.timeout.connect(self.tick)
         self.set_size(size, size)
+
+    @staticmethod
+    def load_clips(asset_dir, optional=False):
+        manifest = json.loads((asset_dir / "animations.json").read_text(encoding="utf-8"))
+        clips = {}
+        for name, clip in manifest.items():
+            try:
+                frames = [QPixmap(str(asset_dir / filename)) for filename in clip["frames"]]
+                durations = clip["durations_ms"]
+                if (not frames or len(frames) != len(durations)
+                        or any(frame.isNull() for frame in frames)
+                        or any(type(duration) is not int or duration <= 0 for duration in durations)):
+                    raise ValueError(f"动画帧或时长配置无效：{name}")
+                clips[name] = (frames, list(accumulate(durations)))
+            except (KeyError, TypeError, ValueError):
+                if not optional or name == "idle":
+                    raise
+        return clips
+
+    def replace_clips(self, source_clips):
+        """原播放器继续驱动业务状态，换装时保持当前动画进度。"""
+        width, height = self.size
+        name = self.current_clip
+        if name is not None:
+            elapsed = (time.monotonic() - self.started_at) * 1000
+            old_duration = self.source_clips[name][1][-1]
+            new_duration = source_clips[name][1][-1]
+            fraction = (elapsed % old_duration if self.looping else min(elapsed, old_duration)) / old_duration
+            self.started_at = time.monotonic() - fraction * new_duration / 1000
+            self.current_frame = min(bisect_right(source_clips[name][1], fraction * new_duration),
+                                     len(source_clips[name][0]) - 1)
+        self.source_clips = source_clips
+        self.size = None
+        self.set_size(width, height)
 
     def set_size(self, width, height):
         """从原始帧重新缩放，避免多次缩放造成画质下降。"""
@@ -81,15 +105,33 @@ class SpritePlayer(QObject):
             if self.current_clip is not None and self.current_frame >= 0:
                 self.render_current_frame()
 
+    def drag_pivot(self):
+        """冬日拖拽帧中被提起的爪心，按当前窗口大小换算。"""
+        return QPoint(round(self.size[0] * 42 / 320), round(self.size[1] * 80 / 320))
+
     def render_current_frame(self):
         frame = self.clips[self.current_clip][0][self.current_frame]
         if self.pose != (0.0, 1.0, 1.0):
             angle, scale_x, scale_y = self.pose
-            transform = QTransform().rotate(angle).scale(scale_x, scale_y)
-            frame = frame.transformed(transform, Qt.TransformationMode.SmoothTransformation)
-            if frame.width() > self.size[0] or frame.height() > self.size[1]:
-                frame = frame.scaled(*self.size, Qt.AspectRatioMode.KeepAspectRatio,
-                                     Qt.TransformationMode.SmoothTransformation)
+            if self.current_clip == "dragging" and self.pivot_enabled:
+                pivot = self.drag_pivot()
+                canvas = QPixmap(*self.size)
+                canvas.fill(Qt.GlobalColor.transparent)
+                painter = QPainter(canvas)
+                painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+                painter.translate(pivot)
+                painter.rotate(angle)
+                painter.scale(scale_x, scale_y)
+                painter.translate(-pivot)
+                painter.drawPixmap(0, 0, frame)
+                painter.end()
+                frame = canvas
+            else:
+                transform = QTransform().rotate(angle).scale(scale_x, scale_y)
+                frame = frame.transformed(transform, Qt.TransformationMode.SmoothTransformation)
+                if frame.width() > self.size[0] or frame.height() > self.size[1]:
+                    frame = frame.scaled(*self.size, Qt.AspectRatioMode.KeepAspectRatio,
+                                         Qt.TransformationMode.SmoothTransformation)
         if self.anchor != (0, 0):
             # 挤压时将可见轮廓贴住碰撞边，避免缩放后向窗口中心缩回。
             width, height = self.size

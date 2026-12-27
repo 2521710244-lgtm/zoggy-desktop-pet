@@ -8,12 +8,13 @@ from pathlib import Path
 
 from PySide6.QtCore import QEasingCurve, QPoint, QSize, Qt, QTimer
 from PySide6.QtGui import QActionGroup, QCursor, QIcon
-from PySide6.QtWidgets import QApplication, QInputDialog, QLabel, QMenu, QSystemTrayIcon, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QInputDialog, QLabel, QMenu, QMessageBox, QSystemTrayIcon, QWidget
 
 from drag_motion import DragMotion
 from info_panel import InfoPanel
 from reminders import ReminderManager
 from sprite_animation import SpritePlayer
+from pet_themes import ThemeCatalog, ThemeDialog
 from work_mode import WorkMode
 from window_mode import foreground_mode
 
@@ -73,6 +74,8 @@ class DesktopPet(QWidget):
 
         self.state = None
         self.player = SpritePlayer(self.label, ASSET_DIR, PET_SIZE, self)
+        self.theme_catalog = ThemeCatalog(ASSET_DIR, self.player.source_clips)
+        self.theme_id = "classic"
         self.player.progressed.connect(self.update_movement)
         self.player.finished.connect(self.play_idle)
         self.move_easing = QEasingCurve(QEasingCurve.Type.InOutSine)
@@ -159,6 +162,10 @@ class DesktopPet(QWidget):
 
     def restore_appearance(self):
         settings = self.info_panel.settings
+        saved_theme = settings.value("appearance/theme", "classic", type=str)
+        if not self.set_theme(saved_theme, notify=False):
+            settings.setValue("appearance/theme", self.theme_id)
+            settings.sync()
         size = settings.value("appearance/size", PET_SIZE, type=int)
         self.normal_size = max(MIN_PET_SIZE, min(MAX_PET_SIZE, size))
         mode = settings.value("appearance/mini_mode", "auto", type=str)
@@ -177,6 +184,7 @@ class DesktopPet(QWidget):
 
     def save_appearance(self):
         settings = self.info_panel.settings
+        settings.setValue("appearance/theme", self.theme_id)
         settings.setValue("appearance/size", self.normal_size)
         settings.setValue("appearance/mini_mode", self.mini_mode)
         if self.normal_position is not None:
@@ -184,6 +192,28 @@ class DesktopPet(QWidget):
         if self.mini_position is not None:
             settings.setValue("appearance/mini_position", self.mini_position)
         settings.sync()
+
+    def set_theme(self, theme_id, notify=True):
+        if theme_id == self.theme_id:
+            return True
+        try:
+            clips = self.theme_catalog.load(theme_id)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            if notify:
+                QMessageBox.warning(self, "换装失败", "这套服装的资源不可用，已保留当前形象。")
+            return False
+        self.player.replace_clips(clips)
+        self.theme_id = theme_id
+        if getattr(self, "tray", None) is not None:
+            self.tray.setIcon(QIcon(clips["idle"][0][0]))
+        self.info_panel.settings.setValue("appearance/theme", theme_id)
+        self.info_panel.settings.sync()
+        return True
+
+    def choose_theme(self):
+        dialog = ThemeDialog(self.theme_catalog, self.theme_id, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.set_theme(dialog.selected_theme())
 
     def choose_size(self):
         size, accepted = QInputDialog.getInt(
@@ -208,6 +238,7 @@ class DesktopPet(QWidget):
         appearance = QMenu("桌宠外观", menu)
         menu.addMenu(appearance)
         appearance.addAction(f"调整大小…（{self.normal_size} px）", self.choose_size)
+        appearance.addAction(f"小狗形象…（{self.theme_catalog.themes[self.theme_id].name}）", self.choose_theme)
         mini_menu = QMenu("迷你模式", appearance)
         appearance.addMenu(mini_menu)
         group = QActionGroup(mini_menu)
@@ -448,6 +479,9 @@ class DesktopPet(QWidget):
         if self.is_dragging or distance >= QApplication.startDragDistance():
             if not self.is_dragging:
                 self.set_state("dragging")
+                if self.theme_id == "winter" and not self.mini_active:
+                    self.drag_offset = self.player.drag_pivot()
+                    self.player.pivot_enabled = True
             self.is_dragging = True
             self.drag_motion.track(position, position - self.drag_offset)
         event.accept()
@@ -612,6 +646,7 @@ def main():
     app.setQuitOnLastWindowClosed(False)
     pet = DesktopPet()
     pet.show()
+    pet.check_display_mode()
     return app.exec()
 
 

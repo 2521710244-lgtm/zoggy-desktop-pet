@@ -19,6 +19,7 @@ class DragMotion(QObject):
         self.timer.timeout.connect(self.tick)
         self.phase = None
         self.angle = 0.0
+        self.angular_velocity = 0.0
         self.pressure = (0.0, 0.0)
         self.anchor = (0, 0)
 
@@ -82,6 +83,11 @@ class DragMotion(QObject):
         self.timer.start()
 
     def update_angle(self, target, elapsed):
+        if self.pet.player.pivot_enabled:
+            # 阻尼摆：鼠标转向时身体滞后，停下后自然回摆。
+            self.angular_velocity += (145 * (target - self.angle) - 12 * self.angular_velocity) * elapsed
+            self.angle = max(-13, min(13, self.angle + self.angular_velocity * elapsed))
+            return
         self.angle += (target - self.angle) * (1 - math.exp(-13 * elapsed))
 
     def tick(self):
@@ -143,6 +149,8 @@ class DragMotion(QObject):
         self.phase = None
         self.samples.clear()
         self.angle = 0.0
+        self.angular_velocity = 0.0
+        self.pet.player.pivot_enabled = False
         self.pressure = (0.0, 0.0)
         self.anchor = (0, 0)
         self.pet.player.set_pose(0)

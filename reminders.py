@@ -58,9 +58,13 @@ class ReminderManager(QObject):
         self.idle_seconds = idle_seconds
         self.water_enabled = settings.value("reminders/water_enabled", True, type=bool)
         self.water_minutes = settings.value("reminders/water_minutes", 60, type=int)
-        self.water_next_at = settings.value(
-            "reminders/water_next_at", time.time() + self.water_minutes * 60, type=float
-        )
+        # QSettings 的 type=float 在部分 Qt 版本会以单精度读取时间戳，
+        # 先读取原始值，再由 Python 转换，避免重启时丢失秒数。
+        default_due = time.time() + self.water_minutes * 60
+        try:
+            self.water_next_at = float(settings.value("reminders/water_next_at", default_due))
+        except (TypeError, ValueError):
+            self.water_next_at = default_due
         self.rest_enabled = settings.value("reminders/rest_enabled", True, type=bool)
         self.rest_minutes = settings.value("reminders/rest_minutes", 45, type=int)
         self.snooze_minutes = settings.value("reminders/snooze_minutes", 5, type=int)

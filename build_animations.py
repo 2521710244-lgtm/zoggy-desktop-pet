@@ -19,7 +19,7 @@ Y, X = np.mgrid[:RIG_SIZE, :RIG_SIZE]
 
 
 def read_original(code):
-    path = next(SOURCE.glob(f"{code}.*"))
+    path = code if isinstance(code, Path) else next(SOURCE.glob(f"{code}.*"))
     with Image.open(path) as image:
         return image.convert("RGB").resize((RIG_SIZE, RIG_SIZE), Image.Resampling.LANCZOS)
 
@@ -169,14 +169,14 @@ def render(image, position, scale_x=1.0, scale_y=1.0, offset_y=0):
     return canvas
 
 
-def save_clip(name, frames, durations, manifest, source_codes):
-    directory = OUTPUT / name
+def save_clip(name, frames, durations, manifest, source_codes, *, output=OUTPUT):
+    directory = output / name
     directory.mkdir(parents=True, exist_ok=True)
     filenames = []
     for i, frame in enumerate(frames):
         path = directory / f"{i:03d}.png"
         frame.save(path)
-        filenames.append(path.relative_to(OUTPUT).as_posix())
+        filenames.append(path.relative_to(output).as_posix())
     manifest[name] = {
         "frames": filenames,
         "durations_ms": durations,
